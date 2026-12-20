@@ -2,16 +2,19 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { useTranslation } from 'react-i18next';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
+import { IconButton } from '@/components/ui/IconButton';
 import { Input } from '@/components/ui/Input';
 import { Modal } from '@/components/ui/Modal';
+import { PaginationBar } from '@/components/ui/PaginationBar';
 import { PortalTooltip, usePortalTooltip } from '@/components/ui/PortalTooltip';
+import { SearchInput } from '@/components/ui/SearchInput';
 import { IconCheck, IconCopy, IconEye, IconEyeOff } from '@/components/ui/icons';
 import { CredentialAliasEditor } from './credentials/CredentialAliasEditor';
 import { useCredentialEnterSave } from './credentials/useCredentialEnterSave';
 import { formatCredentialTimestamp } from './credentials/credentialViewModels';
 import { useScrollBoundaryContainment } from '@/hooks/useScrollBoundaryContainment';
 import type { CpaApiKeySettingsItem } from '@/lib/types';
-import styles from '@/pages/UsagePage.module.scss';
+import styles from './ApiKeySettingsCard.module.scss';
 
 type ClipboardWriter = Pick<Clipboard, 'writeText'>;
 type CopyTextArea = {
@@ -84,10 +87,6 @@ export function paginateApiKeySettingsItems<T>(
   };
 }
 
-export function getApiKeySettingsVisibleKey(item: CpaApiKeySettingsItem, revealed: boolean) {
-  return item.sourceType !== 'plugin' && revealed && item.apiKey ? item.apiKey : item.displayKey;
-}
-
 export async function copyApiKeyToClipboard(apiKey: string | undefined, context: CopyContext = {}) {
   if (!apiKey) {
     return;
@@ -135,6 +134,7 @@ export async function copyApiKeyToClipboard(apiKey: string | undefined, context:
 
 export interface ApiKeySettingsCardProps {
   apiKeys: CpaApiKeySettingsItem[];
+  hideApiKeyPlaintext?: boolean;
   loading?: boolean;
   savingId?: string | null;
   onSaveAlias: (id: string, keyAlias: string) => void | Promise<void>;
@@ -181,9 +181,9 @@ function ApiKeyAliasModal({ item, displayName, onSaveAlias, onClose }: {
         <Button variant="secondary" disabled={saving} onClick={onClose}>{t('common.cancel')}</Button>
         <Button loading={saving} disabled={!dirty || saving} onClick={() => void save()}>{t('common.save')}</Button>
       </>}>
-      <form {...enterSave} onSubmit={(event) => { event.preventDefault(); void save(); }}>
+      <form {...enterSave} className={styles.apiKeyAliasModalForm} onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <p className={styles.apiKeyAliasModalName}>{displayName}</p>
-        <Input label={t('usage_stats.api_key_settings_alias')} value={alias} maxLength={128} disabled={saving}
+        <Input label={t('usage_stats.api_key_settings_alias')} variant="subtle" value={alias} maxLength={128} disabled={saving}
           onChange={(event) => setAlias(event.target.value)} />
         {error && <p className="error-box" role="alert">{error}</p>}
       </form>
@@ -191,11 +191,12 @@ function ApiKeyAliasModal({ item, displayName, onSaveAlias, onClose }: {
   );
 }
 
-function ApiKeyIdentityCard({ item, saving, copied, onCopy, onSaveAlias, renderSourceText }: {
+function ApiKeyIdentityCard({ item, hideApiKeyPlaintext, saving, copied, onCopy, onSaveAlias, renderSourceText }: {
   item: CpaApiKeySettingsItem;
+  hideApiKeyPlaintext: boolean;
   saving: boolean;
   copied: boolean;
-  onCopy: (item: CpaApiKeySettingsItem) => Promise<void>;
+  onCopy: (id: string, apiKey: string) => Promise<void>;
   onSaveAlias: ApiKeySettingsCardProps['onSaveAlias'];
   renderSourceText: (value: string) => ReactNode;
 }) {
@@ -207,23 +208,25 @@ function ApiKeyIdentityCard({ item, saving, copied, onCopy, onSaveAlias, renderS
   const identityName = plugin && !isKeyPolicyApiKey(item) ? t('usage_stats.api_key_settings_plugin_identity', { id: item.id }) : item.displayKey;
   const disabled = item.enabled === false;
   const name = item.keyAlias || identityName;
-  const visibleKey = getApiKeySettingsVisibleKey(item, revealed);
+  const plaintextKey = plugin || hideApiKeyPlaintext ? undefined : item.apiKey;
+  const revealedKey = revealed ? plaintextKey : undefined;
   const copyLabel = t(copied ? 'usage_stats.api_key_settings_copied' : 'usage_stats.api_key_settings_copy');
-  const toggleLabel = t(revealed ? 'usage_stats.api_key_settings_hide_key' : 'usage_stats.api_key_settings_show_key');
+  const toggleLabel = t(revealedKey ? 'usage_stats.api_key_settings_hide_key' : 'usage_stats.api_key_settings_show_key');
   return (
     <div className={`${styles.apiKeySettingsItem} ${disabled ? styles.apiKeySettingsItemDisabled : ''}`.trim()}>
       <div className={styles.apiKeySettingsHeader}>
         <span className={`${styles.sessionSettingsSource} ${plugin ? styles.apiKeySettingsPluginBadge : styles.sessionSettingsSourceStandard}`}>{t(plugin ? 'usage_stats.api_key_settings_plugin' : 'usage_stats.api_key_settings_native')}</span>
         {disabled && <span className={`${styles.sessionSettingsSource} ${styles.apiKeySettingsDisabledBadge}`}>{t('usage_stats.api_key_enabled_false')}</span>}
-        {!plugin && <div className={styles.apiKeySettingsKeyActions}>
-          <button type="button" className={styles.apiKeySettingsCopyIconButton} aria-label={toggleLabel} aria-pressed={revealed}
+        {plaintextKey && <div className={styles.apiKeySettingsKeyActions}>
+          <IconButton size="xs" variant="ghost" ariaLabel={toggleLabel} aria-pressed={Boolean(revealedKey)}
             onClick={() => setRevealed((current) => !current)}>
-            {revealed ? <IconEye size={14} /> : <IconEyeOff size={14} />}
-          </button>
-          <button type="button" className={`${styles.apiKeySettingsCopyIconButton} ${copied ? styles.apiKeySettingsCopyIconButtonCopied : ''}`.trim()}
-            onClick={() => void onCopy(item)} disabled={!item.apiKey} aria-label={copyLabel}>
+            {revealedKey ? <IconEye size={14} /> : <IconEyeOff size={14} />}
+          </IconButton>
+          <IconButton size="xs" variant="ghost"
+            className={copied ? styles.apiKeySettingsCopyIconButtonCopied : undefined}
+            onClick={() => void onCopy(item.id, plaintextKey)} ariaLabel={copyLabel}>
             {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
-          </button>
+          </IconButton>
         </div>}
       </div>
       <div className={styles.apiKeySettingsName}>
@@ -233,9 +236,9 @@ function ApiKeyIdentityCard({ item, saving, copied, onCopy, onSaveAlias, renderS
       </div>
       <div className={styles.apiKeySettingsMeta}>
         <div className={styles.apiKeySettingsKeySpace}>
-          {plugin ? <span className={styles.apiKeySettingsText} tabIndex={0}>{identityName}</span> : revealed
-            ? <span className={styles.apiKeySettingsRevealedKey} tabIndex={0}>{visibleKey}</span>
-            : <span className={`${styles.apiKeySettingsText} ${styles.apiKeySettingsKey}`} tabIndex={0}>{visibleKey}</span>}
+          {plugin ? <span className={styles.apiKeySettingsText} tabIndex={0}>{identityName}</span> : revealedKey
+            ? <span className={styles.apiKeySettingsRevealedKey} tabIndex={0}>{revealedKey}</span>
+            : <span className={`${styles.apiKeySettingsText} ${styles.apiKeySettingsKey}`} tabIndex={0}>{item.displayKey}</span>}
         </div>
         <div className={styles.apiKeySettingsFooter}>
           {plugin ? <div className={styles.apiKeySettingsSource}>
@@ -249,7 +252,7 @@ function ApiKeyIdentityCard({ item, saving, copied, onCopy, onSaveAlias, renderS
   );
 }
 
-export function ApiKeySettingsCard({ apiKeys, loading = false, savingId = null, onSaveAlias, onNotice }: ApiKeySettingsCardProps) {
+export function ApiKeySettingsCard({ apiKeys, hideApiKeyPlaintext = false, loading = false, savingId = null, onSaveAlias, onNotice }: ApiKeySettingsCardProps) {
   const { t } = useTranslation();
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -270,11 +273,10 @@ export function ApiKeySettingsCard({ apiKeys, loading = false, savingId = null, 
   useEffect(() => () => {
     if (copyResetTimerRef.current) clearTimeout(copyResetTimerRef.current);
   }, []);
-  const handleCopyApiKey = useCallback(async (item: CpaApiKeySettingsItem) => {
-    if (item.sourceType === 'plugin') return;
+  const handleCopyApiKey = useCallback(async (id: string, apiKey: string) => {
     try {
-      await copyApiKeyToClipboard(item.apiKey);
-      setCopiedId(item.id);
+      await copyApiKeyToClipboard(apiKey);
+      setCopiedId(id);
       onNotice?.('success', t('usage_stats.api_key_settings_copy_success'));
       if (copyResetTimerRef.current) clearTimeout(copyResetTimerRef.current);
       copyResetTimerRef.current = setTimeout(() => setCopiedId(null), 1600);
@@ -303,52 +305,21 @@ export function ApiKeySettingsCard({ apiKeys, loading = false, savingId = null, 
           <div className={styles.hint}>{t('usage_stats.api_key_settings_empty')}</div>
         ) : (
           <>
-            {paged && <div className={styles.apiKeySettingsToolbar}>
-              <Input
-                value={searchQuery}
-                onChange={(event) => {
-                  setSearchQuery(event.target.value);
-                  setPage(1);
-                }}
-                placeholder={t('usage_stats.api_key_settings_search_placeholder')}
-                aria-label={t('usage_stats.api_key_settings_search_placeholder')}
-                className={`${styles.usagePillControl} ${styles.apiKeySettingsSearchInput}`.trim()}
-              />
-            </div>}
+            {paged && <SearchInput className={styles.apiKeySettingsSearch} fullWidth value={searchQuery}
+              placeholder={t('usage_stats.api_key_settings_search_placeholder')}
+              onChange={(value) => { setSearchQuery(value); setPage(1); }} />}
             {filteredKeys.length === 0 ? (
               <div className={styles.hint}>{t('usage_stats.api_key_settings_search_empty')}</div>
             ) : (
               <>
                 <div className={styles.apiKeySettingsList}>
-                  {pageItems.map((item) => <ApiKeyIdentityCard key={item.id} item={item} saving={savingId === item.id}
-                    copied={copiedId === item.id} onCopy={handleCopyApiKey} onSaveAlias={onSaveAlias} renderSourceText={renderSourceText} />)}
+                  {pageItems.map((item) => <ApiKeyIdentityCard key={item.id} item={item} hideApiKeyPlaintext={hideApiKeyPlaintext}
+                    saving={savingId === item.id} copied={copiedId === item.id} onCopy={handleCopyApiKey} onSaveAlias={onSaveAlias} renderSourceText={renderSourceText} />)}
                 </div>
-                {paged && <div className={styles.apiKeySettingsPagination}>
-                  <div className={styles.apiKeySettingsPaginationControls}>
-                    <label className={styles.apiKeySettingsPageSizeControl}>
-                      <span>{t('usage_stats.rows_per_page')}</span>
-                      <select
-                        value={pageSize}
-                        onChange={(event) => {
-                          setPageSize(Number(event.target.value));
-                          setPage(1);
-                        }}
-                        aria-label={t('usage_stats.rows_per_page')}
-                      >
-                        {API_KEY_SETTINGS_PAGE_SIZE_OPTIONS.map((option) => (
-                          <option key={option} value={option}>{option}</option>
-                        ))}
-                      </select>
-                    </label>
-                    <button type="button" onClick={() => setPage(safePage - 1)} disabled={safePage <= 1}>
-                      {t('usage_stats.previous_page')}
-                    </button>
-                    <span className={styles.apiKeySettingsPaginationPage}>{safePage} / {totalPages}</span>
-                    <button type="button" onClick={() => setPage(safePage + 1)} disabled={safePage >= totalPages}>
-                      {t('usage_stats.next_page')}
-                    </button>
-                  </div>
-                </div>}
+                {paged && <PaginationBar variant="inline" className={styles.apiKeySettingsPagination}
+                  page={safePage} totalPages={totalPages} pageSize={pageSize} pageSizeOptions={API_KEY_SETTINGS_PAGE_SIZE_OPTIONS}
+                  previousLabel={t('usage_stats.previous_page')} nextLabel={t('usage_stats.next_page')} rowsPerPageLabel={t('usage_stats.rows_per_page')}
+                  onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} />}
               </>
             )}
           </>

@@ -1,12 +1,15 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"cpa-usage-keeper/internal/helper"
+	repositorydto "cpa-usage-keeper/internal/repository/dto"
 	"cpa-usage-keeper/internal/service"
 	servicedto "cpa-usage-keeper/internal/service/dto"
 	"cpa-usage-keeper/internal/timeutil"
@@ -166,15 +169,37 @@ type analysisLatencyDiagnostics struct {
 }
 
 type analysisAPIKeyInfo struct {
-	ID    string
-	Label string
+	ID        string
+	Label     string
+	MaskedKey string
+	Alias     string
 }
 
-func registerUsageAnalysisRoute(router gin.IRoutes, usageProvider service.UsageProvider, cpaAPIKeyProvider service.CPAAPIKeyProvider) {
+type SubscriptionQuotaAnalysisProvider interface {
+	GetSubscriptionQuotaAnalysis(context.Context) (repositorydto.SubscriptionQuotaAnalysis, error)
+}
+
+func registerUsageAnalysisRoute(router gin.IRoutes, usageProvider service.UsageProvider, cpaAPIKeyProvider service.CPAAPIKeyProvider, subscriptionQuotaProvider SubscriptionQuotaAnalysisProvider) {
+	router.GET("/usage/analysis/subscription-quotas", func(c *gin.Context) {
+		if subscriptionQuotaProvider == nil {
+			c.JSON(http.StatusOK, repositorydto.SubscriptionQuotaAnalysis{
+				GeneratedAt: timeutil.NormalizeStorageTime(time.Now()), Timezone: time.Local.String(), Items: []repositorydto.SubscriptionQuotaAccount{},
+			})
+			return
+		}
+
+		result, err := subscriptionQuotaProvider.GetSubscriptionQuotaAnalysis(c.Request.Context())
+		if err != nil {
+			writeInternalError(c, "get subscription quota analysis failed", err)
+			return
+		}
+		c.JSON(http.StatusOK, result)
+	})
 	registerUsageAnalysisRouteWithLabelMode(router, usageProvider, cpaAPIKeyProvider, false)
 }
 
-// registerPublicUsageAnalysisRoute uses public-safe key labels (never raw secrets).
+// registerPublicUsageAnalysisRoute uses public-safe key labels (never raw secrets) and leaves out
+// subscription quotas, which name the upstream credential accounts.
 func registerPublicUsageAnalysisRoute(router gin.IRoutes, usageProvider service.UsageProvider, cpaAPIKeyProvider service.CPAAPIKeyProvider) {
 	registerUsageAnalysisRouteWithLabelMode(router, usageProvider, cpaAPIKeyProvider, true)
 }
@@ -202,7 +227,7 @@ func registerUsageAnalysisRouteWithLabelMode(
 			writeInternalError(c, "get analysis failed", err)
 			return
 		}
-		apiKeyInfos, err := loadCPAAPIKeyInfos(c, cpaAPIKeyProvider, publicSafeLabels)
+		apiKeyInfos, err := loadCPAAPIKeyInfosWithLabelMode(c, cpaAPIKeyProvider, publicSafeLabels)
 		if err != nil {
 			return
 		}
@@ -319,7 +344,11 @@ func emptyAnalysisLatencyDiagnosticsResponse() analysisLatencyDiagnostics {
 	return analysisLatencyDiagnostics{Supported: true, Points: []analysisLatencyPoint{}, Density: []analysisLatencyDensityCell{}}
 }
 
-func loadCPAAPIKeyInfos(c *gin.Context, provider service.CPAAPIKeyProvider, publicSafeLabels bool) (map[string]analysisAPIKeyInfo, error) {
+func loadCPAAPIKeyInfos(c *gin.Context, provider service.CPAAPIKeyProvider) (map[string]analysisAPIKeyInfo, error) {
+	return loadCPAAPIKeyInfosWithLabelMode(c, provider, false)
+}
+
+func loadCPAAPIKeyInfosWithLabelMode(c *gin.Context, provider service.CPAAPIKeyProvider, publicSafeLabels bool) (map[string]analysisAPIKeyInfo, error) {
 	if provider == nil {
 		return map[string]analysisAPIKeyInfo{}, nil
 	}
@@ -335,8 +364,10 @@ func loadCPAAPIKeyInfos(c *gin.Context, provider service.CPAAPIKeyProvider, publ
 			label = helper.CPAAPIKeyPublicDisplayName(row)
 		}
 		infos[row.APIKey] = analysisAPIKeyInfo{
-			ID:    strconv.FormatInt(row.ID, 10),
-			Label: label,
+			ID:        strconv.FormatInt(row.ID, 10),
+			Label:     label,
+			MaskedKey: helper.CPAAPIKeyMaskedDisplayKey(row),
+			Alias:     strings.TrimSpace(row.KeyAlias),
 		}
 	}
 	return infos, nil

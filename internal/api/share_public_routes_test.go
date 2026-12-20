@@ -109,6 +109,17 @@ func TestPublicShareReadRoutesDoNotRequireAuth(t *testing.T) {
 	}
 }
 
+func TestPublicShareOmitsSubscriptionQuotas(t *testing.T) {
+	router := newShareTestRouter(t, &shareUsageStub{})
+
+	req := httptest.NewRequest(http.MethodGet, "/keeper/api/v1/public/usage/analysis/subscription-quotas", nil)
+	resp := httptest.NewRecorder()
+	router.ServeHTTP(resp, req)
+	if resp.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for public subscription quotas, got %d body=%s", resp.Code, resp.Body.String())
+	}
+}
+
 func TestAdminOnlyRoutesStillRequireAuthWhenSharePublicExists(t *testing.T) {
 	usage := &shareUsageStub{}
 	router := newShareTestRouter(t, usage)
@@ -119,6 +130,7 @@ func TestAdminOnlyRoutesStillRequireAuthWhenSharePublicExists(t *testing.T) {
 	}{
 		{http.MethodGet, "/keeper/api/v1/usage/overview?range=24h"},
 		{http.MethodGet, "/keeper/api/v1/usage/analysis?range=24h"},
+		{http.MethodGet, "/keeper/api/v1/usage/analysis/subscription-quotas"},
 		{http.MethodGet, "/keeper/api/v1/usage/api-keys/settings"},
 		{http.MethodGet, "/keeper/api/v1/usage/events?range=24h"},
 		{http.MethodPatch, "/keeper/api/v1/usage/api-keys/1"},
